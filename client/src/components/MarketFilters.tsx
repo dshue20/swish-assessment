@@ -39,7 +39,17 @@ export const MarketFilters: React.FC<Props> = ({ filters, onFiltersChange }) => 
       <h3>Filters</h3>
 
       <div className="filters-grid">
-        {/* TODO: Candidate needs to implement player/team search functionality */}
+        {/* Player / Team Search */}
+        <div className="filter-group">
+          <label className="form-label">Search:</label>
+          <input
+            type="text"
+            value={filters.search}
+            onChange={(e) => handleFilterChange('search', e.target.value)}
+            placeholder="Player or team..."
+            className="form-input"
+          />
+        </div>
 
         {/* Position Filter */}
         <div className="filter-group">
@@ -69,7 +79,7 @@ export const MarketFilters: React.FC<Props> = ({ filters, onFiltersChange }) => 
             <option value="">All Stats</option>
             {filterOptions.statTypes.map((statType) => (
               <option key={statType} value={statType}>
-                {statType}
+                {statType.charAt(0).toUpperCase() + statType.slice(1)}
               </option>
             ))}
           </select>

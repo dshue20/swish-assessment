@@ -14,9 +14,9 @@ export const api = {
     return response.data.data;
   },
 
-  async updateManualSuspension(marketId: number, suspended: boolean): Promise<boolean> {
+  async updateManualSuspension(marketId: number, forceSuspended: boolean | null): Promise<boolean> {
     const response = await axios.put(`${API_BASE_URL}/markets/${marketId}/suspension`, {
-      suspended
+      forceSuspended
     });
     return response.data.success;
   }

@@ -5,9 +5,10 @@ interface Props {
   markets: Market[];
   onToggleSuspension: (marketId: number) => void;
   loading: boolean;
+  pendingToggles: Set<number>;
 }
 
-export const MarketTable: React.FC<Props> = ({ markets, onToggleSuspension, loading }) => {
+export const MarketTable: React.FC<Props> = ({ markets, onToggleSuspension, loading, pendingToggles }) => {
   if (loading) {
     return <div className="loading-container">Loading markets...</div>;
   }
@@ -65,6 +66,7 @@ export const MarketTable: React.FC<Props> = ({ markets, onToggleSuspension, load
               <td className="table-cell center">
                 <button
                   onClick={() => onToggleSuspension(market.id)}
+                  disabled={pendingToggles.has(market.id)}
                   className={`btn btn-small ${
                     market.manual_suspension !== null
                       ? 'btn-warning'
@@ -73,7 +75,7 @@ export const MarketTable: React.FC<Props> = ({ markets, onToggleSuspension, load
                         : 'btn-danger'
                   }`}
                 >
-                  {getToggleButtonText(market)}
+                  {pendingToggles.has(market.id) ? '…' : getToggleButtonText(market)}
                 </button>
               </td>
             </tr>

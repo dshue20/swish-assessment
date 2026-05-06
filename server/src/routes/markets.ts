@@ -30,24 +30,27 @@ router.get('/filterOptions', async (req, res) => {
 });
 
 // PUT /api/markets/:id/suspension - Update manual suspension
-// TODO: Candidate needs to implement this endpoint
 router.put('/:id/suspension', async (req, res) => {
+  const marketId = parseInt(req.params.id);
+  if (isNaN(marketId)) {
+    return res.status(400).json({ success: false, error: 'Invalid market ID' });
+  }
+
+  const { forceSuspended } = req.body;
+  if (forceSuspended !== null && typeof forceSuspended !== 'boolean') {
+    return res.status(400).json({ success: false, error: 'forceSuspended must be true, false, or null' });
+  }
+
   try {
-    const marketId = parseInt(req.params.id);
-    const { suspended } = req.body;
+    const updated = await marketService.updateManualSuspension(marketId, forceSuspended);
+    if (!updated) {
+      return res.status(404).json({ success: false, error: 'Market not found' });
+    }
 
-    // MISSING IMPLEMENTATION - Candidate task
-
-    res.status(501).json({
-      success: false,
-      error: 'Manual suspension update not implemented'
-    });
+    res.json({ success: true });
   } catch (error) {
     console.error('Error updating manual suspension:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to update manual suspension'
-    });
+    res.status(500).json({ success: false, error: 'Failed to update manual suspension' });
   }
 });
 

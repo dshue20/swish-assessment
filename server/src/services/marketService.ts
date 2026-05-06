@@ -3,139 +3,50 @@ import { MarketWithDetails } from '../types';
 
 const pool = getPool();
 
+// Shared SELECT + FROM that computes low/high and suspension in SQL,
+// replacing the original N+1 pattern (one query per market for low/high,
+// plus up to 3 more per market for suspension logic).
+const BASE_QUERY = `
+  SELECT
+    m.*,
+    p.name AS player_name,
+    p.team_nickname,
+    p.team_abbr,
+    p.position,
+    st.name AS stat_type_name,
+    COALESCE(agg.low_line, m.line) AS low_line,
+    COALESCE(agg.high_line, m.line) AS high_line,
+    CASE
+      WHEN m.manual_suspension IS NOT NULL THEN m.manual_suspension
+      WHEN m.market_suspended = 1 THEN 1
+      WHEN opt.line IS NULL THEN 1
+      WHEN opt.under_odds <= 0.4 AND opt.over_odds <= 0.4 AND opt.push_odds <= 0.4 THEN 1
+      ELSE 0
+    END AS is_suspended_raw
+  FROM markets m
+  JOIN players p ON m.player_id = p.id
+  JOIN stat_types st ON m.stat_type_id = st.id
+  LEFT JOIN (
+    SELECT player_id, stat_type_id,
+      MIN(line) AS low_line,
+      MAX(line) AS high_line
+    FROM alternates
+    GROUP BY player_id, stat_type_id
+  ) agg ON m.player_id = agg.player_id AND m.stat_type_id = agg.stat_type_id
+  LEFT JOIN alternates opt
+    ON m.player_id = opt.player_id
+    AND m.stat_type_id = opt.stat_type_id
+    AND opt.line = m.line
+`;
+
+function toMarket(row: any): MarketWithDetails {
+  return { ...row, is_suspended: Boolean(row.is_suspended_raw) };
+}
+
 export class MarketService {
   async getAllMarketsWithDetails(): Promise<MarketWithDetails[]> {
-    // Performance could be improved here
-    const query = `
-      SELECT
-        m.*,
-        p.name as player_name,
-        p.team_nickname,
-        p.team_abbr,
-        p.position,
-        st.name as stat_type_name
-      FROM markets m
-      JOIN players p ON m.player_id = p.id
-      JOIN stat_types st ON m.stat_type_id = st.id
-      ORDER BY p.name, st.name
-    `;
-
-    const [rows] = await pool.execute(query);
-    const markets = rows as any[];
-
-    // Calculate low/high lines and suspension status for each market
-    const enrichedMarkets = await Promise.all(
-      markets.map(async (market) => {
-        const { low_line, high_line } = await this.getLowHighLines(market.player_id, market.stat_type_id);
-        const is_suspended = await this.isMarketSuspended(market);
-
-        return {
-          ...market,
-          low_line: low_line || market.line,
-          high_line: high_line || market.line,
-          is_suspended
-        };
-      })
-    );
-
-    return enrichedMarkets;
-  }
-
-  async getLowHighLines(
-    playerId: number,
-    statTypeId: number
-  ): Promise<{ low_line: number | null; high_line: number | null }> {
-    const query = `
-      SELECT MIN(line) as low_line, MAX(line) as high_line
-      FROM alternates
-      WHERE player_id = ? AND stat_type_id = ?
-    `;
-
-    const [rows] = await pool.execute(query, [playerId, statTypeId]);
-    const result = (rows as any[])[0];
-
-    return {
-      low_line: result.low_line,
-      high_line: result.high_line
-    };
-  }
-
-  async computeSuspensionStatus(market: any): Promise<boolean> {
-    // Rule 1: Check marketSuspended flag
-    if (market.market_suspended === 1) {
-      return true;
-    }
-
-    // Rule 2: Check if optimal line exists in alternates
-    const optimalLineQuery = `
-      SELECT COUNT(*) as count
-      FROM alternates
-      WHERE player_id = ? AND stat_type_id = ? AND line = ?
-    `;
-
-    const [optimalRows] = await pool.execute(optimalLineQuery, [market.player_id, market.stat_type_id, market.line]);
-
-    const optimalLineExists = (optimalRows as any[])[0].count > 0;
-
-    if (!optimalLineExists) {
-      return true;
-    }
-
-    // Rule 3: Check probabilities for optimal line
-    // Check if market should be suspended based on probabilities
-    const probabilityQuery = `
-      SELECT under_odds, over_odds, push_odds
-      FROM alternates
-      WHERE player_id = ? AND stat_type_id = ? AND line = ?
-      LIMIT 1
-    `;
-
-    const [probRows] = await pool.execute(probabilityQuery, [market.player_id, market.stat_type_id, market.line]);
-
-    if ((probRows as any[]).length === 0) {
-      return true;
-    }
-
-    const probabilities = (probRows as any[])[0];
-    const hasValidProbability = [probabilities.under_odds, probabilities.over_odds, probabilities.push_odds].some(
-      (p) => p >= 0.4
-    );
-
-    return !hasValidProbability;
-  }
-
-  async isMarketSuspended(market: any): Promise<boolean> {
-    // If there's a manual override, use that
-    if (market.manual_suspension !== null) {
-      return Boolean(market.manual_suspension);
-    }
-    // Otherwise compute based on full business rules
-    return await this.computeSuspensionStatus(market);
-  }
-
-  // TODO: Candidate needs to implement this method
-  async updateManualSuspension(marketId: number, suspended: boolean): Promise<boolean> {
-    try {
-      const query = `
-        UPDATE markets
-        SET manual_suspension = ?, updated_at = ?
-        WHERE id = ?
-      `;
-
-      // TODO: Execute the query with the correct parameters
-      // Hint: valid suspepension values are 0, 1 or NULL
-      const [result] = await pool.execute(query, [
-        ,
-        ,
-        /* TODO: suspended value */ /* TODO: Set updated_at timestamp */ marketId
-      ]);
-
-      // TODO: Return true if the update was successful, false otherwise
-      return /* TODO: Check if update was successful */;
-    } catch (error) {
-      console.error('Error updating manual suspension:', error);
-      throw new Error('Failed to update manual suspension');
-    }
+    const [rows] = await pool.execute(`${BASE_QUERY} ORDER BY p.name, st.name`);
+    return (rows as any[]).map(toMarket);
   }
 
   async getFilteredMarkets(filters: {
@@ -144,20 +55,7 @@ export class MarketService {
     suspensionStatus?: string;
     search?: string;
   }): Promise<MarketWithDetails[]> {
-    let query = `
-      SELECT
-        m.*,
-        p.name as player_name,
-        p.team_nickname,
-        p.team_abbr,
-        p.position,
-        st.name as stat_type_name
-      FROM markets m
-      JOIN players p ON m.player_id = p.id
-      JOIN stat_types st ON m.stat_type_id = st.id
-      WHERE 1=1
-    `;
-
+    let query = `${BASE_QUERY} WHERE 1=1`;
     const params: any[] = [];
 
     if (filters.position) {
@@ -178,29 +76,20 @@ export class MarketService {
     query += ' ORDER BY p.name, st.name';
 
     const [rows] = await pool.execute(query, params);
-    const markets = rows as any[];
+    const markets = (rows as any[]).map(toMarket);
 
-    // Calculate low/high lines and suspension status for each market
-    const enrichedMarkets = await Promise.all(
-      markets.map(async (market) => {
-        const { low_line, high_line } = await this.getLowHighLines(market.player_id, market.stat_type_id);
-        const is_suspended = await this.isMarketSuspended(market);
-
-        return {
-          ...market,
-          low_line: low_line || market.line,
-          high_line: high_line || market.line,
-          is_suspended
-        };
-      })
-    );
-
-    // Apply suspension filter in memory (inefficient)
     if (filters.suspensionStatus) {
-      const isSuspended = filters.suspensionStatus === 'suspended';
-      return enrichedMarkets.filter((market) => market.is_suspended === isSuspended);
+      const want = filters.suspensionStatus === 'suspended';
+      return markets.filter((m) => m.is_suspended === want);
     }
 
-    return enrichedMarkets;
+    return markets;
+  }
+
+  async updateManualSuspension(marketId: number, suspended: boolean | null): Promise<boolean> {
+    const query = 'UPDATE markets SET manual_suspension = ? WHERE id = ?';
+    const value = suspended === null ? null : Number(suspended);
+    const [result] = await pool.execute(query, [value, marketId]);
+    return (result as any).affectedRows > 0;
   }
 }

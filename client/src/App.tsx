@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MarketTable } from './components/MarketTable';
 import { MarketFilters } from './components/MarketFilters';
+import { MarketStats } from './components/MarketStats';
 import { useMarkets } from './hooks/useMarkets';
 import { Filters } from './types';
 import './App.css';
@@ -13,7 +14,7 @@ function App() {
     search: ''
   });
 
-  const { markets, loading, error, fetchMarkets, toggleSuspension } = useMarkets();
+  const { markets, loading, error, pendingToggles, fetchMarkets, toggleSuspension } = useMarkets();
 
   useEffect(() => {
     fetchMarkets(filters);
@@ -44,8 +45,9 @@ function App() {
 
       <MarketFilters filters={filters} onFiltersChange={handleFiltersChange} />
 
+      <MarketStats markets={markets} loading={loading} />
+
       <div className="section-container">
-        <h2 className="section-title">Markets ({markets.length})</h2>
         <p className="section-description">
           • <strong>Optimal Line:</strong> Primary betting line from props data
           <br />• <strong>Low/High Line:</strong> Range of available alternate lines
@@ -53,9 +55,7 @@ function App() {
         </p>
       </div>
 
-      <MarketTable markets={markets} onToggleSuspension={toggleSuspension} loading={loading} />
-
-      {/* TODO: Add market statistics component for candidates to implement */}
+      <MarketTable markets={markets} onToggleSuspension={toggleSuspension} loading={loading} pendingToggles={pendingToggles} />
     </div>
   );
 }
